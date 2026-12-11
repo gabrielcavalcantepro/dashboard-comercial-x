@@ -311,7 +311,7 @@ export function computeFunil(leads: Lead[]): EtapaFunil[] {
 
   // "Comparecidos" e "Convertidos" só entram no funil se a fonte tiver esse
   // dado (colunas "Compareceu?" e "Converteu?" na planilha, ou as etapas
-  // equivalentes no funil do PipeFácil) — clientes sem isso continuam com
+  // equivalentes no funil do Alfa CRM) — clientes sem isso continuam com
   // o funil de 3 etapas, sem mostrar um "0%" enganoso.
   const temComparecimento = leads.some((l) => l.compareceu !== null);
   if (temComparecimento) {
@@ -564,7 +564,7 @@ export function computeMotivosDesistencia(leads: Lead[]): MotivoDesistenciaItem[
   const desistiram = leads.filter((l) => l.status === "Desistiu");
   const mapa = new Map<string, number>();
   for (const lead of desistiram) {
-    // Lead do PipeFácil já traz o "Motivo da perda" escolhido pelo vendedor;
+    // Lead do CRM já traz o "Motivo da perda" escolhido pelo vendedor;
     // só os da planilha precisam ser categorizados a partir do texto livre.
     const motivo = lead.motivoPerda || categorizarMotivo(lead.observacoes);
     mapa.set(motivo, (mapa.get(motivo) ?? 0) + 1);
@@ -597,7 +597,7 @@ export interface ResultadoCriativo extends FunilOrigem {
 }
 
 // Leads que chegaram sem um criativo identificado, separados pelo que se
-// sabe da origem (ver classificarSemAnuncio em pipefacil.ts).
+// sabe da origem (ver converterLeads em alfa.ts).
 export type TipoSemCriativo =
   | "imagem_nao_identificada"
   | "anuncio_sem_clique"

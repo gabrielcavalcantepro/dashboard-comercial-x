@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { atualizarCliente, buscarCliente, paraClientePublico, removerCliente } from "@/lib/db";
 import { lerPlanilhaDeComparecimentos } from "@/lib/comparecimentos";
-import { buscarFunil } from "@/lib/pipefacil";
+import { buscarFunil, funilDoCliente } from "@/lib/alfa";
 import { buscarValoresPlanilha, extrairSheetId, validarCabecalho } from "@/lib/sheets";
 
 export async function GET(
@@ -30,7 +30,7 @@ export async function PATCH(
     nome?: string;
     segmento?: string;
     linkPlanilha?: string;
-    pipefacilPipelineSeq?: number | null;
+    alfaPipelineId?: string | null;
     metaAdAccountId?: string;
     metaAccessToken?: string;
     linkComparecimentos?: string;
@@ -58,15 +58,15 @@ export async function PATCH(
     return NextResponse.json({ erro: "Informe o segmento do cliente." }, { status: 400 });
   }
 
-  const pipefacilPipelineSeq = Number(body.pipefacilPipelineSeq) || null;
-  if (!linkPlanilha && pipefacilPipelineSeq === null) {
+  const alfaPipelineId = (body.alfaPipelineId ?? "").trim() || null;
+  if (!linkPlanilha && alfaPipelineId === null) {
     return NextResponse.json(
-      { erro: "Escolha um funil do PipeFácil ou informe o link da planilha." },
+      { erro: "Escolha um funil do Alfa CRM ou informe o link da planilha." },
       { status: 400 },
     );
   }
 
-  // A planilha é opcional quando o cliente já tem funil no PipeFácil.
+  // A planilha é opcional quando o cliente já tem funil no Alfa CRM.
   const sheetId = linkPlanilha ? extrairSheetId(linkPlanilha) : null;
   if (linkPlanilha && !sheetId) {
     return NextResponse.json(
@@ -75,11 +75,14 @@ export async function PATCH(
     );
   }
 
-  // Só reconsulta o PipeFácil e o Google Sheets se o funil ou a planilha
+  // Só reconsulta o Alfa CRM e o Google Sheets se o funil ou a planilha
   // mudaram — trocar apenas nome/segmento não deveria depender dessas APIs
-  // estarem disponíveis.
-  if (pipefacilPipelineSeq !== null && pipefacilPipelineSeq !== cliente.pipefacilPipelineSeq) {
-    const funil = await buscarFunil(process.env.PIPEFACIL_API_KEY ?? "", pipefacilPipelineSeq);
+  // estarem disponíveis. O funil achado pelo nome do cliente (ainda não
+  // gravado) também conta como "sem mudança".
+  const funilAtual = await funilDoCliente(cliente);
+  const funilMudou = alfaPipelineId !== funilAtual;
+  if (alfaPipelineId !== null && funilMudou) {
+    const funil = await buscarFunil(alfaPipelineId);
     if (!funil.ok) {
       return NextResponse.json({ erro: funil.mensagem }, { status: 422 });
     }
@@ -111,16 +114,21 @@ export async function PATCH(
     }
   }
 
-  const atualizado = await atualizarCliente(id, {
-    nome,
-    segmento,
-    sheetId,
-    pipefacilPipelineSeq,
-    metaAdAccountId,
-    metaAccessToken,
-    // Só grava quando muda: trocar outros campos não depende da coluna nova.
-    planilhaComparecimentosId: comparecimentosMudou ? planilhaComparecimentosId : undefined,
-  });
+  let atualizado;
+  try {
+    atualizado = await atualizarCliente(id, {
+      nome,
+      segmento,
+      sheetId,
+      // Só grava quando muda: trocar outros campos não depende das colunas novas.
+      alfaPipelineId: funilMudou ? alfaPipelineId : undefined,
+      metaAdAccountId,
+      metaAccessToken,
+      planilhaComparecimentosId: comparecimentosMudou ? planilhaComparecimentosId : undefined,
+    });
+  } catch (e) {
+    return NextResponse.json({ erro: (e as Error).message }, { status: 500 });
+  }
   return NextResponse.json({ cliente: atualizado ? paraClientePublico(atualizado) : null });
 }
 

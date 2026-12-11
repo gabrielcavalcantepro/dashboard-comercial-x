@@ -12,7 +12,7 @@ import type { ClientePublico } from "@/lib/types";
 function gerarAppsScript(webhookUrl: string, secret: string): string {
   const secretValue = secret || "COLE_AQUI_O_SHEETS_WEBHOOK_SECRET";
   return `// ================================================================
-// Google Apps Script — Sheets → PipeFácil
+// Google Apps Script — Sheets → Alfa CRM
 // Cole em: Extensões > Apps Script > Code.gs
 //
 // Lógica:
@@ -202,7 +202,7 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
   const [segmento, setSegmento] = useState(cliente?.segmento ?? "");
   const [linkPlanilha, setLinkPlanilha] = useState(cliente ? linkDaPlanilha(cliente) : "");
   const [abaNome, setAbaNome] = useState("Leads");
-  const [funilSeq, setFunilSeq] = useState(String(cliente?.pipefacilPipelineSeq ?? ""));
+  const [funilId, setFunilId] = useState(cliente?.alfaPipelineId ?? "");
   const [funis, setFunis] = useState<SelectOption[]>([]);
   const [erroFunis, setErroFunis] = useState<string | null>(null);
   const [metaAdAccountId, setMetaAdAccountId] = useState(cliente?.metaAdAccountId ?? "");
@@ -248,7 +248,7 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
       setSegmento(cliente?.segmento ?? "");
       setLinkPlanilha(cliente ? linkDaPlanilha(cliente) : "");
       setAbaNome("Leads");
-      setFunilSeq(String(cliente?.pipefacilPipelineSeq ?? ""));
+      setFunilId(cliente?.alfaPipelineId ?? "");
       setMetaAdAccountId(cliente?.metaAdAccountId ?? "");
       setLinkComparecimentos(cliente ? linkDaPlanilhaDeComparecimentos(cliente) : "");
       setMetaAccessToken("");
@@ -257,30 +257,35 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
     }
   }
 
+  // Cliente sem funil gravado: pré-seleciona o funil com o nome dele, o
+  // mesmo que o painel já usa.
+  const consultaFunis = cliente && !cliente.alfaPipelineId ? `?nome=${encodeURIComponent(cliente.nome)}` : "";
+
   useEffect(() => {
     if (!open) return;
     let ativo = true;
-    fetch("/api/pipefacil/funis")
+    fetch(`/api/alfa/funis${consultaFunis}`)
       .then(async (r) => ({ ok: r.ok, data: await r.json() }))
       .then(({ ok, data }) => {
         if (!ativo) return;
         if (!ok) {
-          setErroFunis(data.erro ?? "Não foi possível listar os funis do PipeFácil.");
+          setErroFunis(data.erro ?? "Não foi possível listar os funis do Alfa CRM.");
           return;
         }
         setErroFunis(null);
         setFunis(
-          (data.funis as { seq: number; nome: string }[]).map((f) => ({
-            value: String(f.seq),
+          (data.funis as { id: string; nome: string }[]).map((f) => ({
+            value: f.id,
             label: f.nome,
           })),
         );
+        if (data.sugerido) setFunilId((atual) => atual || data.sugerido);
       })
-      .catch(() => ativo && setErroFunis("Não foi possível listar os funis do PipeFácil."));
+      .catch(() => ativo && setErroFunis("Não foi possível listar os funis do Alfa CRM."));
     return () => {
       ativo = false;
     };
-  }, [open]);
+  }, [open, consultaFunis]);
 
   const fechar = () => {
     if (enviando) return;
@@ -291,20 +296,20 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
     e.preventDefault();
     setErro(null);
     setEnviando(true);
-    const pipefacilPipelineSeq = funilSeq ? Number(funilSeq) : null;
+    const alfaPipelineId = funilId || null;
     try {
       const res = await fetch(editando ? `/api/clientes/${cliente!.id}` : "/api/clientes", {
         method: editando ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
           editando
-            ? { nome, segmento, linkPlanilha, pipefacilPipelineSeq, metaAdAccountId, metaAccessToken, linkComparecimentos }
+            ? { nome, segmento, linkPlanilha, alfaPipelineId, metaAdAccountId, metaAccessToken, linkComparecimentos }
             : {
                 nome,
                 segmento,
                 linkPlanilha,
                 abaNome,
-                pipefacilPipelineSeq,
+                alfaPipelineId,
                 metaAdAccountId,
                 metaAccessToken,
                 linkComparecimentos,
@@ -364,7 +369,7 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
       description={
         editando
           ? "Atualize o nome, o segmento ou as fontes de leads deste cliente."
-          : "Conecte o funil do PipeFácil onde a equipe comercial trabalha os leads."
+          : "Conecte o funil do Alfa CRM onde a equipe comercial trabalha os leads."
       }
       width={480}
     >
@@ -391,10 +396,10 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
         />
         <div className="flex flex-col gap-1.5">
           <Select
-            label="Funil no PipeFácil"
+            label="Funil no Alfa CRM"
             options={[{ value: "", label: "Nenhum (só planilha)" }, ...funis]}
-            value={funilSeq}
-            onChange={setFunilSeq}
+            value={funilId}
+            onChange={setFunilId}
           />
           <span
             className={
@@ -505,7 +510,7 @@ export function ClientFormModal({ open, onClose, cliente }: ClientFormModalProps
           <div className="flex flex-col gap-3 rounded-[var(--radius-sm)] border border-[rgba(255,111,112,0.35)] bg-[rgba(255,111,112,0.08)] px-3.5 py-3">
             <p className="text-[13px] leading-relaxed text-[var(--color-text)]">
               Excluir <strong>{cliente.nome}</strong> do painel? O cadastro e as configurações saem daqui. Os
-              leads no PipeFácil, as planilhas e a conta do Meta não são apagados.
+              leads no Alfa CRM, as planilhas e a conta do Meta não são apagados.
             </p>
             <div className="flex justify-end gap-3">
               <Button

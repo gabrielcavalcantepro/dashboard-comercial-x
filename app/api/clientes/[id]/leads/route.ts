@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { buscarCliente, listarClientes } from "@/lib/db";
-import { buscarLeadsDoFunil } from "@/lib/pipefacil";
+import { buscarLeadsDoFunil, funilDoCliente } from "@/lib/alfa";
 import { buscarValoresPlanilha, parseLinhas, validarCabecalho } from "@/lib/sheets";
 import { carregarComparecimentos } from "@/lib/comparecimentos";
 import type { Comparecimento, Criativo, Cliente, Lead } from "@/lib/types";
@@ -55,9 +55,14 @@ async function carregarDaPlanilha(sheetId: string, abaNome: string): Promise<Car
 }
 
 async function carregarLeads(cliente: Cliente): Promise<Carga> {
-  if (cliente.pipefacilPipelineSeq === null) {
+  const funilId = await funilDoCliente(cliente);
+  if (funilId === null) {
     if (!cliente.sheetId) {
-      return { ok: false, mensagem: "Este cliente não tem planilha nem funil do PipeFácil conectado." };
+      return {
+        ok: false,
+        mensagem:
+          "Este cliente ainda não tem um funil do Alfa CRM conectado. Edite o cliente e escolha o funil dele.",
+      };
     }
     return carregarDaPlanilha(cliente.sheetId, cliente.abaNome);
   }
@@ -71,7 +76,7 @@ async function carregarLeads(cliente: Cliente): Promise<Carga> {
 
   const [crm, planilha] = await Promise.all([
     buscarLeadsDoFunil(
-      cliente.pipefacilPipelineSeq,
+      funilId,
       cliente.metaAdAccountId && cliente.metaAccessToken
         ? { adAccountId: cliente.metaAdAccountId, token: cliente.metaAccessToken }
         : undefined,
@@ -97,7 +102,7 @@ async function carregarLeads(cliente: Cliente): Promise<Carga> {
       statusNaoReconhecido: 0,
       avisosColunas: [
         ...crm.avisos,
-        `O histórico da planilha não pôde ser carregado, então o painel mostra só os leads do PipeFácil. ${planilha.mensagem}`,
+        `O histórico da planilha não pôde ser carregado, então o painel mostra só os leads do Alfa CRM. ${planilha.mensagem}`,
       ],
     };
   }

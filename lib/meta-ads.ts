@@ -535,10 +535,11 @@ const DISTANCIA_MAXIMA_POST_IMAGEM = 20_000_000;
 // Criativo da conta que originou o anúncio, ou null quando não dá para saber
 // (ex.: imagens com o mesmo texto e post do Facebook com ID cifrado).
 export function criativoDoAnuncio(
-  anuncio: { url: string; texto: string; postId?: string | null },
+  anuncio: { url: string; texto: string; postId?: string | null; anuncioId?: string | null },
   indice: IndiceCriativos,
 ): string | null {
-  const doAnuncio = indice.porAnuncio.get(idDoAnuncioNoLink(anuncio.url) ?? "");
+  const doAnuncio =
+    indice.porAnuncio.get(anuncio.anuncioId ?? "") ?? indice.porAnuncio.get(idDoAnuncioNoLink(anuncio.url) ?? "");
   if (doAnuncio) return doAnuncio;
   const shortcode = shortcodeInstagram(anuncio.url);
   if (shortcode && indice.porShortcode.has(shortcode)) return indice.porShortcode.get(shortcode)!;

@@ -40,9 +40,11 @@ import { RankedBars } from "./charts/RankedBars";
 import { VerticalBars } from "./charts/VerticalBars";
 import { TeamLeaderboard } from "./charts/TeamLeaderboard";
 import { PostQualDropoutCallout } from "./charts/PostQualDropoutCallout";
-import { ReportModal } from "./report/ReportModal";
-import { ReportDocument } from "./report/ReportDocument";
-import { gerarRelatorioPdf } from "./report/generateReportPdf";
+import { ReportModal, type TipoRelatorio } from "./report/ReportModal";
+import { ComercialStory } from "./report/ComercialStory";
+import { TrafegoStory } from "./report/TrafegoStory";
+import { gerarRelatorioImagem } from "./report/generateReportImage";
+import type { AdsData } from "@/lib/meta-types";
 import { TrafegoPagoSection } from "./ads/TrafegoPagoSection";
 import { CriativosResultadoSection } from "./criativos/CriativosResultadoSection";
 import { PresentationButton } from "./presentation/PresentationButton";
@@ -157,7 +159,7 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
   const motivos = useMemo(() => computeMotivosDesistencia(leadsFiltrados), [leadsFiltrados]);
   // Só leads do CRM têm anúncio de origem; os da planilha entram numa linha
   // própria, para a seção fechar com o funil do painel.
-  const temLeadsDoCrm = useMemo(() => leads.some((l) => l.fonteDados === "pipefacil"), [leads]);
+  const temLeadsDoCrm = useMemo(() => leads.some((l) => l.fonteDados === "crm"), [leads]);
   const criativos = useMemo(
     () =>
       computeCriativos(leadsFiltrados, anuncios),
@@ -202,40 +204,49 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
   const [relatorioAberto, setRelatorioAberto] = useState(false);
   const [gerandoRelatorio, setGerandoRelatorio] = useState(false);
   const [relatorio, setRelatorio] = useState<{
+    tipo: TipoRelatorio;
     vendedorLabel: string;
     periodoLabel: string;
     geradoEmLabel: string;
     nomeArquivo: string;
     periodo: Periodo;
     vendedor: string;
+    // Só no relatório de tráfego: métricas do Meta Ads no período.
+    ads: AdsData | null;
   } | null>(null);
   const reportRef = useRef<HTMLDivElement>(null);
+  const trafegoDisponivel = Boolean(cliente.metaAdAccountId && cliente.temTokenConfigurado);
 
   const dadosRelatorio = useMemo(() => {
-    if (!relatorio) return null;
-    const leadsRelatorio = filtrarLeads(leads, {
+    if (!relatorio || relatorio.tipo !== "comercial") return null;
+    const filtrosRelatorio: Filtros = {
       periodo: relatorio.periodo,
       vendedores: relatorio.vendedor ? [relatorio.vendedor] : [],
       fontes: [],
       procedimentos: [],
       statuses: [],
-    });
-    const comFonteR = leadsRelatorio.filter((l) => l.fonte);
-    const comProcedimentoR = leadsRelatorio.filter((l) => l.procedimento);
+    };
+    const leadsRelatorio = filtrarLeads(leads, filtrosRelatorio);
+    const anterior = periodoAnteriorEquivalente(relatorio.periodo);
+    const leadsAnteriores = filtrarLeads(leads, { ...filtrosRelatorio, periodo: anterior });
     return {
       kpis: computeKpis(leadsRelatorio, comparecimentos, relatorio.periodo),
+      kpisAnterior: computeKpis(leadsAnteriores, comparecimentos, anterior),
       funil: computeFunil(leadsRelatorio),
-      porFonte: contarPor(comFonteR, (l) => l.fonte),
-      porProcedimento: contarPor(comProcedimentoR, (l) => l.procedimento),
-      desistenciaPorFonte: taxaDesistenciaPor(comFonteR, (l) => l.fonte),
+      porFonte: contarPor(
+        leadsRelatorio.filter((l) => l.fonte),
+        (l) => l.fonte,
+      ),
       posQualificacao: computeDesistenciaPosQualificacao(leadsRelatorio),
     };
   }, [leads, relatorio, comparecimentos]);
 
-  const confirmarRelatorio = ({
+  const confirmarRelatorio = async ({
+    tipo,
     vendedor,
     periodo,
   }: {
+    tipo: TipoRelatorio;
     vendedor: string;
     periodo: Periodo;
   }) => {
@@ -247,13 +258,33 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "");
 
+    let ads: AdsData | null = null;
+    if (tipo === "trafego") {
+      try {
+        const params = new URLSearchParams({ inicio: periodo.inicio, fim: periodo.fim });
+        const res = await fetch(`/api/clientes/${cliente.id}/ads?${params}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.configurado) throw new Error(data.erro ?? "");
+        ads = data as AdsData;
+      } catch (e) {
+        push(
+          (e as Error).message || "Não foi possível carregar as métricas de tráfego pago.",
+          "error",
+        );
+        setGerandoRelatorio(false);
+        return;
+      }
+    }
+
     setRelatorio({
+      tipo,
       vendedorLabel: vendedor || "Todos os vendedores",
       periodoLabel: `${formatDateBR(periodo.inicio)} — ${formatDateBR(periodo.fim)}`,
       geradoEmLabel: new Date().toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }),
-      nomeArquivo: `relatorio-${slug}-${periodo.inicio}-a-${periodo.fim}.pdf`,
+      nomeArquivo: `relatorio-${tipo}-${slug}-${periodo.inicio}-a-${periodo.fim}.png`,
       periodo,
       vendedor,
+      ads,
     });
   };
 
@@ -261,12 +292,12 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
   // off-screen com os dados do relatório atual (efeito, não a resposta ao
   // clique) — assim reportRef.current sempre reflete o conteúdo certo.
   useEffect(() => {
-    if (!relatorio || !dadosRelatorio) return;
+    if (!relatorio || (relatorio.tipo === "comercial" ? !dadosRelatorio : !relatorio.ads)) return;
     let cancelado = false;
     (async () => {
       try {
         if (!reportRef.current) throw new Error("sem conteúdo para capturar");
-        await gerarRelatorioPdf(reportRef.current, relatorio.nomeArquivo);
+        await gerarRelatorioImagem(reportRef.current, relatorio.nomeArquivo);
         if (cancelado) return;
         push("Relatório gerado com sucesso.", "success");
         setRelatorioAberto(false);
@@ -367,7 +398,7 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
           <ChartPanel
             title="Funil de conversão"
-            tooltip="Mostra quantos leads avançam de Total para Qualificados, Agendados, Comparecidos e Convertidos, revelando em qual etapa o funil mais perde gente. Com um período selecionado, Total conta os leads que chegaram nele e cada etapa conta quem a atingiu nele, mesmo tendo chegado antes. As duas últimas etapas só aparecem se o funil do PipeFácil tiver essas etapas ou se a planilha tiver as colunas 'Compareceu?' e 'Converteu?'."
+            tooltip="Mostra quantos leads avançam de Total para Qualificados, Agendados, Comparecidos e Convertidos, revelando em qual etapa o funil mais perde gente. Com um período selecionado, Total conta os leads que chegaram nele e cada etapa conta quem a atingiu nele, mesmo tendo chegado antes. As duas últimas etapas só aparecem se o funil do Alfa CRM tiver essas etapas ou se a planilha tiver as colunas 'Compareceu?' e 'Converteu?'."
             className="lg:col-span-4"
           >
             <FunnelChart etapas={funil} />
@@ -518,25 +549,34 @@ export function DashboardClient({ cliente }: DashboardClientProps) {
           setRelatorioAberto(false);
         }}
         vendedores={opcoes.vendedores}
+        trafegoDisponivel={trafegoDisponivel}
         onConfirmar={confirmarRelatorio}
         gerando={gerandoRelatorio}
       />
 
-      {relatorio && dadosRelatorio && (
+      {relatorio && (
         <div style={{ position: "fixed", top: 0, left: -99999, zIndex: -1 }} aria-hidden>
-          <ReportDocument
-            ref={reportRef}
-            cliente={cliente}
-            vendedorLabel={relatorio.vendedorLabel}
-            periodoLabel={relatorio.periodoLabel}
-            geradoEmLabel={relatorio.geradoEmLabel}
-            kpis={dadosRelatorio.kpis}
-            funil={dadosRelatorio.funil}
-            porFonte={dadosRelatorio.porFonte}
-            porProcedimento={dadosRelatorio.porProcedimento}
-            desistenciaPorFonte={dadosRelatorio.desistenciaPorFonte}
-            posQualificacao={dadosRelatorio.posQualificacao}
-          />
+          {relatorio.tipo === "comercial" && dadosRelatorio && (
+            <ComercialStory
+              ref={reportRef}
+              cliente={cliente.nome}
+              segmento={cliente.segmento}
+              vendedorLabel={relatorio.vendedorLabel}
+              periodoLabel={relatorio.periodoLabel}
+              geradoEmLabel={relatorio.geradoEmLabel}
+              {...dadosRelatorio}
+            />
+          )}
+          {relatorio.tipo === "trafego" && relatorio.ads && (
+            <TrafegoStory
+              ref={reportRef}
+              cliente={cliente.nome}
+              segmento={cliente.segmento}
+              periodoLabel={relatorio.periodoLabel}
+              geradoEmLabel={relatorio.geradoEmLabel}
+              dados={relatorio.ads}
+            />
+          )}
         </div>
       )}
 

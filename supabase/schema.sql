@@ -35,6 +35,17 @@ create table if not exists pipefacil_negocios (
 );
 alter table pipefacil_negocios disable row level security;
 
+-- Alfa CRM (substitui o PipeFácil): funil de cada cliente e a primeira vez
+-- em que o painel viu cada lead em cada etapa (a API do Alfa não tem o
+-- histórico de etapas).
+alter table clientes add column if not exists alfa_pipeline_id text;
+create table if not exists alfa_leads_etapas (
+  lead_id text primary key,
+  etapas jsonb not null default '{}'::jsonb,
+  atualizado_em timestamptz not null default now()
+);
+alter table alfa_leads_etapas disable row level security;
+
 -- O app acessa essa tabela só pelo servidor (Server Components / Route
 -- Handlers), usando a service role key, que ignora RLS. Row Level Security
 -- fica desligado de propósito: não há acesso vindo do navegador.

@@ -3,7 +3,7 @@ export type RespostaSimNao = "Sim" | "Não" | "Indefinido";
 
 export interface Lead {
   linha: number;
-  fonteDados: "planilha" | "pipefacil";
+  fonteDados: "planilha" | "crm";
   dataContato: string | null; // ISO yyyy-mm-dd
   dataContatoRaw: string;
   vendedor: string;
@@ -18,11 +18,10 @@ export interface Lead {
   converteu: RespostaSimNao | null;
   dataAgendamento: string | null;
   observacoes: string;
-  // Motivo da perda já categorizado na origem (PipeFácil). Ausente nos leads
+  // Motivo da perda já categorizado na origem (CRM). Ausente nos leads
   // da planilha, onde o motivo é deduzido do texto livre de observações.
   motivoPerda?: string;
-  // Data (ISO) em que o lead atingiu cada etapa, vinda do histórico do
-  // PipeFácil. Ausente nos leads da planilha, que só têm a data de contato
+  // Data (ISO) em que o lead atingiu cada etapa, vinda do CRM. Ausente nos leads da planilha, que só têm a data de contato
   // (ver marcosDoLead em metrics.ts).
   marcos?: DatasMarcos;
   // Só existe em lead projetado num período (ver projetarNoPeriodo): false
@@ -59,6 +58,8 @@ export interface AnuncioOrigem {
   tipoMidia: string | null;
   // ID do post do Facebook por trás do link fb.me (null se cifrado).
   postId?: string | null;
+  // ID do anúncio no Meta, quando o CRM o informa (source_id do clique).
+  anuncioId?: string | null;
 }
 
 export type CampoEssencial =
@@ -92,10 +93,12 @@ export interface Cliente {
   nome: string;
   segmento: string;
   // Cada cliente tem pelo menos uma fonte de leads: a planilha, o funil do
-  // PipeFácil, ou as duas (somadas: a planilha é o histórico anterior ao CRM).
+  // Alfa CRM, ou as duas (somadas: a planilha é o histórico anterior ao CRM).
   sheetId: string | null;
   abaNome: string;
-  pipefacilPipelineSeq: number | null;
+  // Funil do Alfa CRM. null = ainda não escolhido: o painel procura um funil
+  // com o nome do cliente (ver funilDoCliente em alfa.ts).
+  alfaPipelineId: string | null;
   criadoEm: string;
   metaAdAccountId: string | null;
   metaAccessToken: string | null;
@@ -116,7 +119,7 @@ export interface NovoClienteInput {
   segmento: string;
   linkPlanilha: string;
   abaNome: string;
-  pipefacilPipelineSeq?: number | null;
+  alfaPipelineId?: string | null;
   metaAdAccountId?: string;
   metaAccessToken?: string;
   linkComparecimentos?: string;

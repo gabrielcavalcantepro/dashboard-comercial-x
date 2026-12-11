@@ -8,11 +8,15 @@ import { Button } from "@/components/ui/Button";
 import type { Periodo } from "@/lib/metrics";
 import { addDaysISO, hojeISO } from "@/lib/format";
 
+export type TipoRelatorio = "comercial" | "trafego";
+
 interface ReportModalProps {
   open: boolean;
   onClose: () => void;
   vendedores: string[];
-  onConfirmar: (params: { vendedor: string; periodo: Periodo }) => void;
+  // Relatório de tráfego só existe com a conta do Meta configurada.
+  trafegoDisponivel: boolean;
+  onConfirmar: (params: { tipo: TipoRelatorio; vendedor: string; periodo: Periodo }) => void;
   gerando: boolean;
 }
 
@@ -34,10 +38,17 @@ function presetsRelatorio(): DateRangePreset[] {
   ];
 }
 
-export function ReportModal({ open, onClose, vendedores, onConfirmar, gerando }: ReportModalProps) {
+export function ReportModal({ open, onClose, vendedores, trafegoDisponivel, onConfirmar, gerando }: ReportModalProps) {
+  const [tipo, setTipo] = useState<TipoRelatorio>("comercial");
   const [vendedor, setVendedor] = useState(TODOS_VENDEDORES);
   const [periodo, setPeriodo] = useState<Periodo>(periodoPadrao());
 
+  const tipoEfetivo: TipoRelatorio = trafegoDisponivel ? tipo : "comercial";
+
+  const opcoesTipo = [
+    { value: "comercial", label: "Comercial (leads e funil)" },
+    ...(trafegoDisponivel ? [{ value: "trafego", label: "Tráfego pago (Meta Ads)" }] : []),
+  ];
   const opcoesVendedor = [
     { value: TODOS_VENDEDORES, label: "Todos os vendedores" },
     ...vendedores.map((v) => ({ value: v, label: v })),
@@ -50,6 +61,7 @@ export function ReportModal({ open, onClose, vendedores, onConfirmar, gerando }:
 
   const confirmar = () => {
     onConfirmar({
+      tipo: tipoEfetivo,
       vendedor: vendedor === TODOS_VENDEDORES ? "" : vendedor,
       periodo,
     });
@@ -60,23 +72,17 @@ export function ReportModal({ open, onClose, vendedores, onConfirmar, gerando }:
       open={open}
       onClose={fechar}
       title="Gerar relatório"
-      description="Exporte um resumo em PDF com as principais métricas do período escolhido."
+      description="Baixe uma imagem no formato de story (9:16) com as principais métricas do período."
       width={440}
     >
       <div className="flex flex-col gap-5">
-        <Select
-          label="Vendedor"
-          options={opcoesVendedor}
-          value={vendedor}
-          onChange={setVendedor}
-        />
+        <Select label="Relatório" options={opcoesTipo} value={tipoEfetivo} onChange={(v) => setTipo(v as TipoRelatorio)} />
+        {tipoEfetivo === "comercial" && (
+          <Select label="Vendedor" options={opcoesVendedor} value={vendedor} onChange={setVendedor} />
+        )}
         <div className="flex flex-col gap-1.5">
           <span className="text-[13px] font-medium text-[var(--color-text-muted)]">Período</span>
-          <DateRangePicker
-            value={periodo}
-            onChange={(p) => p && setPeriodo(p)}
-            presets={presetsRelatorio()}
-          />
+          <DateRangePicker value={periodo} onChange={(p) => p && setPeriodo(p)} presets={presetsRelatorio()} />
         </div>
 
         <div className="mt-2 flex justify-end gap-3">
@@ -84,7 +90,7 @@ export function ReportModal({ open, onClose, vendedores, onConfirmar, gerando }:
             Cancelar
           </Button>
           <Button type="button" variant="primary" onClick={confirmar} disabled={gerando}>
-            {gerando ? "Gerando PDF…" : "Gerar relatório"}
+            {gerando ? "Gerando imagem…" : "Gerar imagem"}
           </Button>
         </div>
       </div>

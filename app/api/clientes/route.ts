@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { criarCliente, listarClientes, paraClientePublico } from "@/lib/db";
 import { lerPlanilhaDeComparecimentos } from "@/lib/comparecimentos";
-import { buscarFunil } from "@/lib/pipefacil";
+import { buscarFunil } from "@/lib/alfa";
 import { buscarValoresPlanilha, extrairSheetId, validarCabecalho } from "@/lib/sheets";
 import type { NovoClienteInput } from "@/lib/types";
 
@@ -36,15 +36,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ erro: "Informe o segmento do cliente." }, { status: 400 });
   }
 
-  const pipefacilPipelineSeq = Number(body.pipefacilPipelineSeq) || null;
-  if (!linkPlanilha && pipefacilPipelineSeq === null) {
+  const alfaPipelineId = (body.alfaPipelineId ?? "").trim() || null;
+  if (!linkPlanilha && alfaPipelineId === null) {
     return NextResponse.json(
-      { erro: "Escolha um funil do PipeFácil ou informe o link da planilha." },
+      { erro: "Escolha um funil do Alfa CRM ou informe o link da planilha." },
       { status: 400 },
     );
   }
 
-  // A planilha é opcional quando o cliente já tem funil no PipeFácil.
+  // A planilha é opcional quando o cliente já tem funil no Alfa CRM.
   let sheetId: string | null = null;
   if (linkPlanilha) {
     sheetId = extrairSheetId(linkPlanilha);
@@ -66,8 +66,8 @@ export async function POST(req: Request) {
     }
   }
 
-  if (pipefacilPipelineSeq !== null) {
-    const funil = await buscarFunil(process.env.PIPEFACIL_API_KEY ?? "", pipefacilPipelineSeq);
+  if (alfaPipelineId !== null) {
+    const funil = await buscarFunil(alfaPipelineId);
     if (!funil.ok) {
       return NextResponse.json({ erro: funil.mensagem }, { status: 422 });
     }
@@ -88,16 +88,21 @@ export async function POST(req: Request) {
     }
   }
 
-  const cliente = await criarCliente({
+  let cliente;
+  try {
+    cliente = await criarCliente({
     nome,
     segmento,
     linkPlanilha,
     abaNome,
     sheetId,
-    pipefacilPipelineSeq,
+    alfaPipelineId,
     metaAdAccountId,
     metaAccessToken,
     planilhaComparecimentosId,
-  });
+    });
+  } catch (e) {
+    return NextResponse.json({ erro: (e as Error).message }, { status: 500 });
+  }
   return NextResponse.json({ cliente: paraClientePublico(cliente) }, { status: 201 });
 }

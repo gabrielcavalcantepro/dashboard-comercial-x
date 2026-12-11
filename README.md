@@ -9,7 +9,7 @@ diretamente do Google Sheets de cada cliente.
 - **Supabase** (Postgres hospedado) para persistir a lista de clientes cadastrados
 - **Recharts** + componentes customizados para os gráficos
 - **Framer Motion** para as animações de entrada
-- **html2canvas-pro** + **jsPDF** para o relatório em PDF (gerado no navegador)
+- **html2canvas-pro** para os relatórios em imagem 9:16 (comercial e tráfego, gerados no navegador)
 
 Todo componente de interface (dropdowns, checkboxes, toggles, modais, toasts, tooltips, seletor de
 período) foi construído do zero — nenhum estilo padrão de navegador é usado.
@@ -64,10 +64,11 @@ app/
 components/
   ui/                      Primitivos de interface (Select, Modal, Toast, Tooltip...)
   client-selection/        Página 1
-  dashboard/               Página 2, filtros, KPIs, gráficos, relatório em PDF
+  dashboard/               Página 2, filtros, KPIs, gráficos, relatórios em imagem
 lib/
   sheets.ts                Leitura e validação da planilha do Google Sheets
-  pipefacil.ts             Leitura do funil do cliente no CRM PipeFácil (API pública)
+  alfa.ts                  Leitura do funil do cliente no Alfa CRM (API v1)
+  criativos.ts             Agrupamento e miniaturas dos criativos que trouxeram leads
   metrics.ts                Cálculo de KPIs, funil, distribuições e desistência
   reason-categorize.ts      Categorização do motivo de desistência a partir do texto livre
   db.ts                     Persistência dos clientes (Supabase)

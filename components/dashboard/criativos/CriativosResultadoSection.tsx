@@ -191,7 +191,7 @@ const DESCRICAO_SEM_CRIATIVO: Record<TipoSemCriativo, { titulo: string; detalhe:
   mensagem_indisponivel: {
     titulo: "Primeira mensagem perdida",
     detalhe: "chegou ao CRM como “This message is currently unavailable”",
-    dica: "O PipeFácil recebeu a primeira mensagem sem conteúdo — justamente a que traria o anúncio de origem. Provavelmente muitos vieram de anúncio.",
+    dica: "O CRM recebeu a primeira mensagem sem conteúdo — justamente a que traria o anúncio de origem. Provavelmente muitos vieram de anúncio.",
   },
   mensagem_pronta: {
     titulo: "Mensagem pronta",

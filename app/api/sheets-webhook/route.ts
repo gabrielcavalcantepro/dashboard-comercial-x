@@ -1,12 +1,10 @@
 import { NextResponse } from "next/server";
 import { buscarClientePorPlanilhaComparecimentos } from "@/lib/db";
-import { atualizarNegocio, buscarFunil, buscarNegociosPorBusca } from "@/lib/pipefacil";
+import { atualizarLead, buscarFunil, buscarLeadsPorTermo, etapaPorNome, funilDoCliente, lancarValor } from "@/lib/alfa";
 
 export async function GET() {
   return NextResponse.json({ secret: process.env.SHEETS_WEBHOOK_SECRET ?? "" });
 }
-
-const PROCEDIMENTOS_FIELD = "procedimentos"; // slug do campo personalizado
 
 function normalizar(texto: string) {
   return texto
@@ -49,81 +47,93 @@ export async function POST(req: Request) {
   if (!cliente) {
     return NextResponse.json({ erro: "Nenhum cliente configurado com essa planilha." }, { status: 404 });
   }
-  if (!cliente.pipefacilPipelineSeq) {
+  const funilId = await funilDoCliente(cliente);
+  if (!funilId) {
     return NextResponse.json(
-      { erro: `Cliente "${cliente.nome}" não tem funil do PipeFácil configurado.` },
+      { erro: `Cliente "${cliente.nome}" não tem funil do Alfa CRM configurado.` },
       { status: 422 },
     );
   }
 
-  const apiKey = process.env.PIPEFACIL_API_KEY ?? "";
-  const funilRes = await buscarFunil(apiKey, cliente.pipefacilPipelineSeq);
+  const funilRes = await buscarFunil(funilId);
   if (!funilRes.ok) {
-    return NextResponse.json({ erro: `PipeFácil: ${funilRes.mensagem}` }, { status: 502 });
+    return NextResponse.json({ erro: `Alfa CRM: ${funilRes.mensagem}` }, { status: 502 });
   }
+  const funil = funilRes.dados;
 
-  const temProcedimento = !!(procedimento?.trim());
-  const temValor = !!(valor?.trim());
+  const temProcedimento = !!procedimento?.trim();
+  const temValor = !!valor?.trim();
   const moverParaConvertido = temProcedimento && temValor;
 
-  const etapaCompareceu = funilRes.dados.stages.find((s) => NOMES_COMPARECEU.includes(normalizar(s.name)));
+  const etapaCompareceu = etapaPorNome(funil, NOMES_COMPARECEU);
   if (!etapaCompareceu) {
     return NextResponse.json(
-      { erro: `Funil "${funilRes.dados.name}" não tem etapa "Compareceu". Renomeie uma etapa para "Compareceu" ou "Comparecidos".` },
+      { erro: `Funil "${funil.name}" não tem etapa "Compareceu". Renomeie uma etapa para "Compareceu" ou "Comparecidos".` },
       { status: 422 },
     );
   }
-
-  const etapaConvertido = funilRes.dados.stages.find((s) => NOMES_CONVERTIDO.includes(normalizar(s.name)));
+  const etapaConvertido = etapaPorNome(funil, NOMES_CONVERTIDO);
   const etapaAlvo = moverParaConvertido && etapaConvertido ? etapaConvertido : etapaCompareceu;
 
-  const digits = phone.replace(/\D/g, "");
-  const searchTerm = digits.slice(-8);
-
-  const negociosRes = await buscarNegociosPorBusca(apiKey, cliente.pipefacilPipelineSeq, searchTerm);
-  if (!negociosRes.ok) {
-    return NextResponse.json({ erro: `PipeFácil: ${negociosRes.mensagem}` }, { status: 502 });
+  // Busca pelos últimos 8 dígitos (o 9º dígito do celular nem sempre vem).
+  const searchTerm = phone.replace(/\D/g, "").slice(-8);
+  const leadsRes = await buscarLeadsPorTermo(searchTerm);
+  if (!leadsRes.ok) {
+    return NextResponse.json({ erro: `Alfa CRM: ${leadsRes.mensagem}` }, { status: 502 });
   }
-
-  if (!negociosRes.dados.length) {
+  const etapasDoFunil = new Set(funil.stages.map((s) => s.id));
+  const candidatos = leadsRes.dados.filter(
+    (l) => l.stageId && etapasDoFunil.has(l.stageId) && (l.phone ?? "").replace(/\D/g, "").endsWith(searchTerm),
+  );
+  if (!candidatos.length) {
     return NextResponse.json(
-      { status: "not_found", searchTerm, pipeline: funilRes.dados.name, cliente: cliente.nome },
+      { status: "not_found", searchTerm, pipeline: funil.name, cliente: cliente.nome },
       { status: 404 },
     );
   }
 
-  const agendadoIds = new Set(
-    funilRes.dados.stages.filter((s) => NOMES_AGENDADO.includes(normalizar(s.name))).map((s) => s.id),
-  );
-  const negocio =
-    negociosRes.dados.find((n) => agendadoIds.has(n.stageId)) ?? negociosRes.dados[0];
+  const agendadoIds = new Set(funil.stages.filter((s) => NOMES_AGENDADO.includes(normalizar(s.name))).map((s) => s.id));
+  const lead = candidatos.find((l) => agendadoIds.has(l.stageId!)) ?? candidatos[0];
 
   const valorNumerico = parseValor(valor ?? "0");
-  const procedimentosText =
+  const procedimentoTexto =
     temProcedimento && valorNumerico > 0
       ? `${procedimento!.trim()} — R$ ${valorNumerico.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
       : temProcedimento
         ? procedimento!.trim()
         : undefined;
 
-  const atualizacaoRes = await atualizarNegocio(apiKey, negocio.seq, {
-    stageId: etapaAlvo.id,
-    ...(valorNumerico > 0 ? { value: valorNumerico } : {}),
-    ...(procedimentosText ? { customFields: { [PROCEDIMENTOS_FIELD]: procedimentosText } } : {}),
-  });
+  // O Alfa não tem campo de procedimento: ele vai para as observações do
+  // lead (sem repetir) e para a nota do valor lançado.
+  const linhaProcedimento = procedimentoTexto ? `Procedimento: ${procedimentoTexto}` : null;
+  const notasAtuais = lead.notes ?? "";
+  const notas =
+    linhaProcedimento && !notasAtuais.includes(linhaProcedimento)
+      ? [notasAtuais, linhaProcedimento].filter(Boolean).join("\n")
+      : undefined;
 
+  const atualizacaoRes = await atualizarLead(lead.id, {
+    stageId: etapaAlvo.id,
+    ...(notas !== undefined ? { notes: notas } : {}),
+  });
   if (!atualizacaoRes.ok) {
-    return NextResponse.json({ erro: `PipeFácil: ${atualizacaoRes.mensagem}` }, { status: 502 });
+    return NextResponse.json({ erro: `Alfa CRM: ${atualizacaoRes.mensagem}` }, { status: 502 });
+  }
+  if (valorNumerico > 0) {
+    const valorRes = await lancarValor(lead.id, valorNumerico, procedimentoTexto);
+    if (!valorRes.ok) {
+      return NextResponse.json({ erro: `Alfa CRM (valor): ${valorRes.mensagem}` }, { status: 502 });
+    }
   }
 
   return NextResponse.json({
     status: "ok",
-    negocioSeq: negocio.seq,
-    negocioNome: negocio.name,
+    leadId: lead.id,
+    leadNome: lead.name,
     etapa: etapaAlvo.name,
-    procedimento: procedimentosText ?? null,
+    procedimento: procedimentoTexto ?? null,
     valor: valorNumerico,
-    pipeline: funilRes.dados.name,
+    pipeline: funil.name,
     cliente: cliente.nome,
   });
 }

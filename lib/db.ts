@@ -1,5 +1,4 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { EnriquecimentoNegocio } from "./pipefacil";
 import type { Cliente, ClientePublico, NovoClienteInput } from "./types";
 
 declare global {
@@ -29,7 +28,7 @@ interface ClienteRow {
   segmento: string;
   sheet_id: string | null;
   aba_nome: string;
-  pipefacil_pipeline_seq?: number | null;
+  alfa_pipeline_id?: string | null;
   criado_em: string;
   meta_ad_account_id: string | null;
   meta_access_token: string | null;
@@ -43,7 +42,7 @@ function paraCliente(row: ClienteRow): Cliente {
     segmento: row.segmento,
     sheetId: row.sheet_id,
     abaNome: row.aba_nome,
-    pipefacilPipelineSeq: row.pipefacil_pipeline_seq ?? null,
+    alfaPipelineId: row.alfa_pipeline_id ?? null,
     criadoEm: row.criado_em,
     metaAdAccountId: row.meta_ad_account_id,
     metaAccessToken: row.meta_access_token,
@@ -56,6 +55,16 @@ function paraCliente(row: ClienteRow): Cliente {
 export function paraClientePublico(cliente: Cliente): ClientePublico {
   const { metaAccessToken, ...resto } = cliente;
   return { ...resto, temTokenConfigurado: Boolean(metaAccessToken) };
+}
+
+// Coluna nova ainda não criada no banco (ver supabase/schema.sql).
+function explicarErroDeColuna(error: { code?: string; message: string }): Error {
+  if (error.code === "42703" || /alfa_pipeline_id/.test(error.message)) {
+    return new Error(
+      "O banco ainda não tem a coluna do funil do Alfa CRM. Rode o trecho do Alfa CRM de supabase/schema.sql no SQL Editor do Supabase.",
+    );
+  }
+  return new Error(error.message);
 }
 
 export async function listarClientes(): Promise<Cliente[]> {
@@ -90,13 +99,13 @@ export async function criarCliente(
       segmento: input.segmento.trim(),
       sheet_id: input.sheetId,
       aba_nome: input.abaNome.trim() || "Leads",
-      pipefacil_pipeline_seq: input.pipefacilPipelineSeq ?? null,
+      ...(input.alfaPipelineId ? { alfa_pipeline_id: input.alfaPipelineId } : {}),
       meta_ad_account_id: input.metaAdAccountId?.trim() || null,
       meta_access_token: input.metaAccessToken?.trim() || null,
     })
     .select()
     .single();
-  if (error) throw error;
+  if (error) throw explicarErroDeColuna(error);
   return paraCliente(data);
 }
 
@@ -106,10 +115,10 @@ export async function atualizarCliente(
     nome: string;
     segmento: string;
     sheetId: string | null;
-    pipefacilPipelineSeq: number | null;
+    // undefined = sem alteração (as duas colunas podem ainda não existir no banco).
+    alfaPipelineId?: string | null;
     metaAdAccountId?: string;
     metaAccessToken?: string;
-    // undefined = sem alteração (a coluna pode ainda não existir no banco).
     planilhaComparecimentosId?: string | null;
   },
 ): Promise<Cliente | null> {
@@ -117,7 +126,6 @@ export async function atualizarCliente(
     nome: dados.nome.trim(),
     segmento: dados.segmento.trim(),
     sheet_id: dados.sheetId,
-    pipefacil_pipeline_seq: dados.pipefacilPipelineSeq,
     meta_ad_account_id: dados.metaAdAccountId?.trim() || null,
   };
   // O token nunca volta pro navegador (ver ClientePublico), então o campo
@@ -125,6 +133,9 @@ export async function atualizarCliente(
   // "sem alteração", não "remover o token já salvo".
   if (dados.metaAccessToken?.trim()) {
     update.meta_access_token = dados.metaAccessToken.trim();
+  }
+  if (dados.alfaPipelineId !== undefined) {
+    update.alfa_pipeline_id = dados.alfaPipelineId;
   }
   if (dados.planilhaComparecimentosId !== undefined) {
     update.planilha_comparecimentos_id = dados.planilhaComparecimentosId;
@@ -136,7 +147,7 @@ export async function atualizarCliente(
     .eq("id", id)
     .select()
     .maybeSingle();
-  if (error) throw error;
+  if (error) throw explicarErroDeColuna(error);
   return data ? paraCliente(data) : null;
 }
 
@@ -155,65 +166,44 @@ export async function removerCliente(id: string): Promise<void> {
   if (error) throw error;
 }
 
-// ---------- Histórico e anúncio de origem dos leads do PipeFácil ----------
+// ---------- Etapas observadas dos leads do Alfa CRM ----------
+//
+// A API do Alfa não traz o histórico de etapas de um lead, só a etapa atual.
+// O painel anota a primeira vez em que vê cada lead em cada etapa — é daí
+// que vêm as datas de agendamento, comparecimento etc. (ver alfa.ts).
 
-interface NegocioPipeFacilRow {
-  seq: number;
-  etapa_alterada_em: string | null;
-  historico: EnriquecimentoNegocio["historico"];
-  anuncio: EnriquecimentoNegocio["anuncio"];
-  anuncio_lido: boolean;
-  atualizado_em: string;
+export interface EtapasObservadas {
+  leadId: string;
+  etapas: Record<string, string>; // id da etapa -> ISO da primeira vez vista
 }
 
-// Leads lidos sem anúncio antes desta data são lidos de novo: até então só
-// contava o link com ctwa_clid, e os anúncios abertos pela prévia do WhatsApp
-// (e os sem rastreio, mas com o anúncio na mensagem) ficavam de fora.
-const RELER_SEM_ANUNCIO_ATE = "2026-11-04T18:00:00Z";
-
 // As duas funções engolem erro de propósito: sem a tabela (ou com o banco
-// fora do ar) o painel continua funcionando, só relendo do CRM o que não
-// estiver em memória.
-export async function carregarEnriquecimentos(seqs: number[]): Promise<EnriquecimentoNegocio[]> {
-  const resultado: EnriquecimentoNegocio[] = [];
-  for (let i = 0; i < seqs.length; i += 300) {
+// fora do ar) o painel continua funcionando, só com as datas aproximadas.
+export async function carregarEtapasObservadas(ids: string[]): Promise<EtapasObservadas[]> {
+  const resultado: EtapasObservadas[] = [];
+  for (let i = 0; i < ids.length; i += 200) {
     const { data, error } = await getClient()
-      .from("pipefacil_negocios")
-      .select("seq,etapa_alterada_em,historico,anuncio,anuncio_lido,atualizado_em")
-      .in("seq", seqs.slice(i, i + 300));
+      .from("alfa_leads_etapas")
+      .select("lead_id,etapas")
+      .in("lead_id", ids.slice(i, i + 200));
     if (error) {
-      console.warn("pipefacil_negocios indisponível:", error.message);
+      console.warn("alfa_leads_etapas indisponível:", error.message);
       return resultado;
     }
-    for (const row of (data ?? []) as NegocioPipeFacilRow[]) {
-      resultado.push({
-        seq: row.seq,
-        etapaAlteradaEm: row.etapa_alterada_em,
-        historico: row.historico,
-        anuncio: row.anuncio,
-        anuncioLido:
-          row.anuncio_lido &&
-          (row.anuncio !== null || new Date(row.atualizado_em) >= new Date(RELER_SEM_ANUNCIO_ATE)),
-      });
+    for (const row of (data ?? []) as { lead_id: string; etapas: Record<string, string> | null }[]) {
+      resultado.push({ leadId: row.lead_id, etapas: row.etapas ?? {} });
     }
   }
   return resultado;
 }
 
-export async function salvarEnriquecimentos(itens: EnriquecimentoNegocio[]): Promise<void> {
+export async function salvarEtapasObservadas(itens: EtapasObservadas[]): Promise<void> {
   const { error } = await getClient()
-    .from("pipefacil_negocios")
+    .from("alfa_leads_etapas")
     .upsert(
-      itens.map((e) => ({
-        seq: e.seq,
-        etapa_alterada_em: e.etapaAlteradaEm,
-        historico: e.historico,
-        anuncio: e.anuncio,
-        anuncio_lido: e.anuncioLido,
-        atualizado_em: new Date().toISOString(),
-      })),
+      itens.map((e) => ({ lead_id: e.leadId, etapas: e.etapas, atualizado_em: new Date().toISOString() })),
     );
-  if (error) console.warn("Não foi possível salvar em pipefacil_negocios:", error.message);
+  if (error) console.warn("Não foi possível salvar em alfa_leads_etapas:", error.message);
 }
 
 // ---------- Miniaturas dos criativos (Supabase Storage) ----------
