@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { buscarCliente, listarClientes } from "@/lib/db";
-import { buscarLeadsDoFunil, funilDoCliente } from "@/lib/alfa";
+import { buscarFunilDoCliente, buscarLeadsDoFunil } from "@/lib/alfa";
 import { buscarValoresPlanilha, parseLinhas, validarCabecalho } from "@/lib/sheets";
 import { carregarComparecimentos } from "@/lib/comparecimentos";
 import type { Comparecimento, Criativo, Cliente, Lead } from "@/lib/types";
@@ -55,7 +55,23 @@ async function carregarDaPlanilha(sheetId: string, abaNome: string): Promise<Car
 }
 
 async function carregarLeads(cliente: Cliente): Promise<Carga> {
-  const funilId = await funilDoCliente(cliente);
+  const funilRes = await buscarFunilDoCliente(cliente);
+  if (!funilRes.ok) {
+    if (cliente.sheetId) {
+      const planilha = await carregarDaPlanilha(cliente.sheetId, cliente.abaNome);
+      if (planilha.ok) {
+        return {
+          ...planilha,
+          avisosColunas: [
+            ...planilha.avisosColunas,
+            `Os leads do Alfa CRM não puderam ser carregados, então o painel mostra só a planilha. ${funilRes.mensagem}`,
+          ],
+        };
+      }
+    }
+    return { ok: false, mensagem: funilRes.mensagem };
+  }
+  const funilId = funilRes.dados;
   if (funilId === null) {
     if (!cliente.sheetId) {
       return {

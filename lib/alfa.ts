@@ -204,17 +204,26 @@ function palavras(texto: string): string[] {
 // Funil do cliente: o escolhido no cadastro ou, enquanto não houver escolha,
 // o único funil cujo nome contém todas as palavras do nome do cliente
 // ("Dr. Hugo" -> "Atendimento Dr. Hugo Pollan").
-export async function funilDoCliente(cliente: Pick<Cliente, "nome" | "alfaPipelineId">): Promise<string | null> {
-  if (cliente.alfaPipelineId) return cliente.alfaPipelineId;
+// Se o Alfa não responder (ex.: chave ausente no servidor), o erro é
+// devolvido em vez de "sem funil", para o painel mostrar a causa real.
+export async function buscarFunilDoCliente(
+  cliente: Pick<Cliente, "nome" | "alfaPipelineId">,
+): Promise<Resultado<string | null>> {
+  if (cliente.alfaPipelineId) return { ok: true, dados: cliente.alfaPipelineId };
   const doCliente = palavras(cliente.nome);
-  if (!doCliente.length) return null;
+  if (!doCliente.length) return { ok: true, dados: null };
   const funis = await listarFunis();
-  if (!funis.ok) return null;
+  if (!funis.ok) return funis;
   const candidatos = funis.dados.filter((f) => {
     const doFunil = new Set(palavras(f.name));
     return doCliente.every((p) => doFunil.has(p));
   });
-  return candidatos.length === 1 ? candidatos[0].id : null;
+  return { ok: true, dados: candidatos.length === 1 ? candidatos[0].id : null };
+}
+
+export async function funilDoCliente(cliente: Pick<Cliente, "nome" | "alfaPipelineId">): Promise<string | null> {
+  const res = await buscarFunilDoCliente(cliente);
+  return res.ok ? res.dados : null;
 }
 
 // ---------- Leads ----------
